@@ -1,8 +1,13 @@
+import { defineCommand } from "~/Commands";
 import { db } from "~/db";
 import { registerChatInputCommand } from "~/SlashCommands";
+import { PaginatorCv2 } from "~/util/PaginatorCv2";
+import { resolveUserId } from "~/util/resolvers";
+import { toCodeblock } from "~/util/text";
 import { CommandStringOption } from "~components";
 
 const MAX_LENGTH = 512;
+const PAGE_MAX_LENGTH = 3800;
 
 export async function getUserInstruction(userId: string) {
     return (
@@ -50,4 +55,40 @@ registerChatInputCommand({
             return interaction.reply("Added instruction.");
         }
     },
-})
+});
+
+defineCommand({
+    name: "instructions",
+    aliases: ["instrs"],
+    description: "List users' custom AI instructions",
+    usage: "[user]",
+    async execute({ msg, reply }, user) {
+        if (user) {
+            const userId = resolveUserId(user);
+            if (!userId) return reply("Unknown user.");
+
+            const instruction = await getUserInstruction(userId);
+            if (!instruction) return reply(`<@${userId}> has no custom instructions set!`);
+
+            return reply(`Instruction of <@${userId}>:\n${toCodeblock(instruction)}`);
+        }
+
+        const instructions = await db
+            .selectFrom("instructions")
+            .selectAll()
+            .execute();
+
+        if (!instructions.length) return reply("No instructions set.");
+
+        const pages = [""];
+        instructions.forEach(({ userId, instruction }, i) => {
+            const entry = `${i + 1}. <@${userId}>\n${toCodeblock(instruction)}\n`;
+            if (pages.at(-1)!.length + entry.length > PAGE_MAX_LENGTH) pages.push("");
+            pages[pages.length - 1] += entry;
+        });
+
+        const paginator = new PaginatorCv2("User Instructions", pages, 1, ([page]) => page);
+
+        await paginator.create(msg);
+    },
+});
